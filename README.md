@@ -126,8 +126,29 @@ For Telegram, add their Telegram id to `TELEGRAM_ALLOWED_USERS`, then they press
 
 ## Phone notifications
 
-Push needs HTTPS (your reverse proxy). Open Ticklight on the phone, install it, then ⚙ → Notifications →
-**Enable notifications** → **Send test**. Keys are generated on first start and kept in the database.
+Android app: ⚙ → Notifications → **Enable notifications** → **Send test**. The app keeps its own
+connection to the server, so no push app (ntfy, Google) is needed; see android/README.md.
+
+Browser / installed web app: Web Push, which needs HTTPS (your reverse proxy). Same buttons. Keys are
+generated on first start and kept in the database.
+
+## Hey Google (Google Tasks)
+
+Say "Hey Google, add a task: call the dentist tomorrow". Gemini puts it in Google Tasks; Ticklight
+checks the list every minute, captures each task like a brain dump (AI sorting, projects, wishes;
+the date Google stored is kept), then deletes it from Google Tasks. Works hands-free in the car.
+
+One-time setup (Google Cloud, free):
+1. console.cloud.google.com → create a project → APIs & Services → Library → enable **Google Tasks API**.
+2. OAuth consent screen: External, app name Ticklight, your email. Add yourself as a test user, then
+   **Publish app** (in Testing mode Google expires the sign-in after 7 days). Skip verification; you'll
+   see an "unverified app" warning once when connecting.
+3. Credentials → Create OAuth client ID → **Web application**, redirect URI
+   `<BASE_URL>/api/google/callback`.
+4. Put the client ID and secret in `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`, restart.
+5. ⚙ → Devices → **Connect Google**, sign in. Optionally pick a list (e.g. make a "Ticklight" list
+   and say "add … to my Ticklight list") so your other Google Tasks are left alone; the default list
+   is where plain "add a task" goes, and everything in it gets imported.
 
 ## Alexa
 

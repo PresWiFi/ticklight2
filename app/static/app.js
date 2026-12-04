@@ -711,10 +711,54 @@ async function openSettings(tab = "routines") {
   renderPeopleSettings();
   renderTokens();
   updatePushStatus();
+  renderGoogle();
   $("#token-new").hidden = true;
   showTab(tab);
   $("#settings").showModal();
 }
+// ---------- Google Tasks bridge ----------
+const ago = (iso) => { const m = Math.round((Date.now() - new Date(iso)) / 60000); return m < 1 ? "just now" : m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`; };
+async function renderGoogle(g) {
+  g = g || await api("/api/google");
+  $("#g-connect").hidden = !g.configured || (g.connected && !g.last_error.startsWith("Google access"));
+  $("#g-connect").textContent = g.connected ? "Connect again" : "Connect Google";
+  $("#g-sync").hidden = $("#g-off").hidden = !g.connected;
+  $("#g-list-row").hidden = !g.connected;
+  $("#g-status").textContent = !g.configured ? "Not set up on this server (needs GOOGLE_CLIENT_ID, see README)."
+    : !g.connected ? "Not connected."
+    : (g.last_error ? `⚠️ ${g.last_error}` : `✅ Connected · ${g.imported} brought in`) + (g.last_sync ? ` · checked ${ago(g.last_sync)}` : "");
+  if (g.connected && !$("#g-list").options.length) {
+    try {
+      const lists = await api("/api/google/lists");
+      $("#g-list").replaceChildren(h("option", { value: "@default" }, "Default list (where “add a task” goes)"),
+        ...lists.map((l) => h("option", { value: l.id }, l.title)));
+    } catch { /* shown in the status line on the next sync */ }
+  }
+  if (g.connected) $("#g-list").value = [...$("#g-list").options].some((o) => o.value === g.list_id) ? g.list_id : "@default";
+}
+$("#g-connect").addEventListener("click", async () => {
+  try {
+    const { url } = await post("/api/google/connect");
+    // Google refuses sign-in inside app WebViews, so the app opens a real browser
+    if (NATIVE) NATIVE.openExternal(url); else location.href = url;
+  } catch (e) { toast(e.message); }
+});
+$("#g-sync").addEventListener("click", async () => {
+  const g = await post("/api/google/sync");
+  toast(g.last_error ? `⚠️ ${g.last_error}` : g.new ? `🗣️ Brought in ${g.new} from Google Tasks` : "Nothing new in Google Tasks");
+  renderGoogle(g);
+  load();
+});
+$("#g-off").addEventListener("click", async () => {
+  if (!confirm("Stop taking tasks from Google Tasks?")) return;
+  $("#g-list").replaceChildren();
+  renderGoogle(await api("/api/google", { method: "DELETE" }));
+});
+$("#g-list").addEventListener("change", async (e) => {
+  const o = e.target.selectedOptions[0];
+  renderGoogle(await api("/api/google/list", { method: "PUT", body: { list_id: o.value, title: o.value === "@default" ? "" : o.textContent } }));
+});
+
 $("#token-create").addEventListener("click", async () => {
   const t = await post("/api/tokens", { name: $("#token-name").value });
   $("#token-value").textContent = t.token;
@@ -747,6 +791,16 @@ async function updatePushStatus() {
   const st = $("#push-status");
   if (NATIVE) {
     const i = JSON.parse(NATIVE.info());
+    if (i.service) {  // app build 7+: notifications come from the app itself
+      st.textContent = i.push === "on"
+        ? (i.connected ? "On for this phone" : `On, reconnecting${i.pushError ? ": " + i.pushError : "…"}`)
+          + (i.batteryOk ? "" : " · ⚠️ Battery optimisation can pause it while the phone sleeps. Tap Turn off, then Enable, and choose Allow.")
+        : i.push === "failed" ? `Didn't work: ${i.pushError}` : "Off for this phone";
+      $("#push-enable").hidden = false;
+      $("#push-enable").textContent = i.push === "on" ? "Turn off" : "Enable notifications";
+      $("#push-test").hidden = i.push !== "on";
+      return;
+    }
     st.textContent = (PUSH_TEXT[i.push] || i.push) + (i.push === "failed" && i.pushError ? `: ${i.pushError}` : "")
       + (i.push === "on" && i.distributor ? ` (via ${i.distributor.split(".").pop()})` : "");
     // What the app can see, so a stuck setup says why (older app versions don't report ntfy)

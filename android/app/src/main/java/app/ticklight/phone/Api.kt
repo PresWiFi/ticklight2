@@ -15,13 +15,14 @@ class ApiError(val code: Int, message: String) : IOException(message)
 class Api(context: Context) {
     val store = Store(context)
 
-    fun call(method: String, path: String, body: String? = null, contentType: String = "application/json"): String {
+    fun call(method: String, path: String, body: String? = null, contentType: String = "application/json",
+             readTimeoutMs: Int = 60_000): String {
         if (store.token.isEmpty()) throw ApiError(401, "Open Ticklight once to sign in")
         val c = URL(store.url + path).openConnection() as HttpURLConnection
         try {
             c.requestMethod = method
             c.connectTimeout = 10_000
-            c.readTimeout = 60_000
+            c.readTimeout = readTimeoutMs
             c.setRequestProperty("Authorization", "Bearer ${store.token}")
             if (body != null) {
                 c.doOutput = true
@@ -49,14 +50,6 @@ class Api(context: Context) {
 
     /** Name may carry a price and a link; the server splits them out. */
     fun wish(text: String) = JSONObject(post("/api/wishes", JSONObject().put("title", text)))
-
-    fun subscribePush() {
-        if (store.endpoint.isEmpty()) return
-        val sub = JSONObject()
-            .put("endpoint", store.endpoint)
-            .put("keys", JSONObject().put("p256dh", store.p256dh).put("auth", store.auth))
-        post("/api/push/subscribe", JSONObject().put("subscription", sub).put("label", "Android app"))
-    }
 
     companion object {
         private val pool = Executors.newFixedThreadPool(3)

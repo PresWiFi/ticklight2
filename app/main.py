@@ -22,6 +22,7 @@ from .game import Game
 from .people import REACTIONS, People
 from .config import settings
 from .db import DB
+from .gtasks import GTasks
 from .notify import PushChannel, Scheduler, pending
 from .prefs import Prefs
 from .push import Push
@@ -55,6 +56,7 @@ people = People(db, tasks, prefs, users)
 alexa = Alexa(settings, __import__("types").SimpleNamespace(
     tasks=tasks, prefs=prefs, capture=capture, sessions=sessions, coach=coach, users=users))
 ctx = actions.Ctx(tasks, prefs, sessions, coach)
+gtasks = GTasks(settings, db, capture, lambda coro: spawn(coro))
 scheduler = Scheduler(tasks, prefs, sessions, people)
 scheduler.channels.append(PushChannel(push))
 oidc = OIDC(settings) if settings.oidc_enabled else None
@@ -118,8 +120,10 @@ async def lifespan(app: FastAPI):
     if not ai.configured:
         log.info("No AI provider configured; captures use the rule-based parser")
     scheduler.start()
+    gtasks.start()
     yield
     await scheduler.stop()
+    await gtasks.stop()
     if starter and not starter.done():
         starter.cancel()
     if bot:
@@ -235,7 +239,8 @@ def health():
 def me(uid: int = User):
     return {"user": users.get(uid), "auth_mode": settings.auth_mode, "ai": ai.configured,
             "voice": voice.configured, "timezone": settings.tz_name,
-            "telegram": bool(bot), "push_key": push.public_key, "push_devices": push.count(uid)}
+            "telegram": bool(bot), "push_key": push.public_key,
+            "push_devices": push.count(uid) + push.app_active(uid)}
 
 
 class NameIn(BaseModel):
@@ -831,6 +836,64 @@ class EndpointIn(BaseModel):
 def push_unsubscribe(body: EndpointIn, uid: int = User):
     push.unsubscribe(uid, body.endpoint)
     return {"ok": True}
+
+
+@app.get("/api/app/inbox")
+async def app_inbox(after: int | None = None, wait: int = 0, uid: int = User):
+    """The Android app's notification feed: it keeps this request open (long poll) and shows
+    whatever arrives. `wait` is capped below proxy timeouts."""
+    push.app_seen(uid)
+    return await push.inbox_wait(uid, after, max(0, min(wait, 55)))
+
+
+@app.get("/api/google")
+def google_status(uid: int = User):
+    return gtasks.status(uid)
+
+
+@app.post("/api/google/connect")
+def google_connect(uid: int = User):
+    """The Google sign-in URL. Open it in a real browser: Google refuses sign-in inside app WebViews."""
+    return {"url": gtasks.auth_url(uid)}
+
+
+@app.get("/api/google/callback", response_class=HTMLResponse)
+async def google_callback(state: str = "", code: str = "", error: str = ""):
+    # No login needed here: the one-time state says whose account this is
+    try:
+        if error or not code:
+            raise ValueError("Google sign-in was cancelled" if error == "access_denied" else f"Google said {error or 'nothing'}")
+        await gtasks.finish(state, code)
+    except ValueError as e:
+        return _page("Google Tasks isn't connected", str(e), '<p><a href="/">Open Ticklight</a></p>', 400)
+    return _page("Google Tasks is connected",
+                 "Go back to Ticklight. Anything you add with “Hey Google, add a task” shows up within a minute.",
+                 '<p><a href="/">Open Ticklight</a></p>')
+
+
+@app.get("/api/google/lists")
+async def google_lists(uid: int = User):
+    return await gtasks.lists(uid)
+
+
+class GListIn(BaseModel):
+    list_id: str
+    title: str = ""
+
+
+@app.put("/api/google/list")
+def google_set_list(body: GListIn, uid: int = User):
+    return gtasks.set_list(uid, body.list_id, body.title)
+
+
+@app.post("/api/google/sync")
+async def google_sync(uid: int = User):
+    return await gtasks.sync_now(uid)
+
+
+@app.delete("/api/google")
+async def google_disconnect(uid: int = User):
+    return await gtasks.disconnect(uid)
 
 
 @app.post("/api/push/test")

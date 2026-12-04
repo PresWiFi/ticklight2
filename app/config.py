@@ -42,6 +42,10 @@ class Settings:
         default_factory=lambda: _ids(_env("TELEGRAM_ALLOWED_USERS")))
     summary_time: str = field(default_factory=lambda: _env("SUMMARY_TIME", "08:00"))
 
+    # ---- Google Tasks bridge (optional): OAuth client from Google Cloud, see README ----
+    google_client_id: str = field(default_factory=lambda: _env("GOOGLE_CLIENT_ID"))
+    google_client_secret: str = field(default_factory=lambda: _env("GOOGLE_CLIENT_SECRET"))
+
     # ---- AI ----
     openrouter_key: str = field(default_factory=lambda: _env("OPENROUTER_API_KEY"))
     # Free models to try in order. Empty = pick free models from OpenRouter's list automatically.

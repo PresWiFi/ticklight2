@@ -2,7 +2,7 @@
 
 The full Ticklight app in its own WebView, so Chrome's screen time limit doesn't apply to it. On top of the web app:
 
-- **Notifications** with working buttons (Done, Took them, Snooze…) via UnifiedPush
+- **Notifications** with working buttons (Done, Took them, Snooze…), straight from your server
 - **Widget**: top 3 of Focus, tick them off from the home screen, 🎤 and + to capture
 - **Quick add**: long-press the icon (Voice add, Quick add, Add wish, Focus session), the share sheet
   ("Add to Ticklight"), or the quick settings tile
@@ -41,14 +41,14 @@ The fingerprint in the file belongs to the release key in the repo secrets. With
 
 ## Notifications
 
-Android apps outside Google Play's Firebase need a push app to deliver messages. Ticklight uses
-[UnifiedPush](https://unifiedpush.org) with **ntfy**:
+The app gets notifications straight from your server, no push app or Google services needed:
+⚙ → Notifications → **Enable notifications**, allow notifications, and choose **Allow** when asked
+to let Ticklight run in the background (battery optimisation off). Then **Send test**.
 
-1. Install **ntfy** from the Play Store and open it once (no account needed).
-2. In Ticklight: ⚙ → Notifications → **Enable notifications**.
-
-Messages are end-to-end encrypted (Web Push); ntfy only relays them. To avoid ntfy.sh, self-host
-ntfy and point the ntfy app at it.
+How it works: a foreground service (`NotifyService`) keeps a long-poll open to `/api/app/inbox`
+(held up to 50 s, shorter if a proxy cuts it), shows what arrives, and reconnects on network
+changes, after reboots and app updates. Android requires its own small notification while it
+runs ("Listening for reminders"); long-press it → turn off that category to hide it.
 
 ## Signing
 

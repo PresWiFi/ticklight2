@@ -14,6 +14,7 @@ import org.json.JSONObject
 class FocusWidget : AppWidgetProvider() {
     override fun onUpdate(ctx: Context, mgr: AppWidgetManager, ids: IntArray) {
         val pending = goAsync()
+        NotifyService.start(ctx.applicationContext)  // also a watchdog in case Android stopped it
         refresh(ctx.applicationContext) { pending.finish() }
     }
 

@@ -1,4 +1,5 @@
-"""Web Push (installable web app notifications). Keys are generated on first start."""
+"""Notifications to devices: Web Push for browsers (keys generated on first start), and an
+inbox the Android app long-polls, so the phone needs no push service."""
 
 from __future__ import annotations
 
@@ -6,6 +7,7 @@ import asyncio
 import base64
 import json
 import logging
+from datetime import timedelta
 from urllib.parse import urlsplit
 
 from cryptography.hazmat.primitives import serialization
@@ -16,6 +18,9 @@ from pywebpush import WebPushException, webpush
 from .db import DB
 
 log = logging.getLogger("ticklight.push")
+
+APP_ACTIVE = timedelta(days=7)   # an app that polled within this gets notifications queued
+INBOX_KEEP = timedelta(days=2)   # a phone offline longer than this misses older ones
 
 
 class Push:
@@ -33,6 +38,8 @@ class Push:
         raw = self.vapid.public_key.public_bytes(serialization.Encoding.X962,
                                                  serialization.PublicFormat.UncompressedPoint)
         self.public_key = base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
+        self._waiters: dict[int, asyncio.Event] = {}
+        self._loop: asyncio.AbstractEventLoop | None = None
 
     def subscribe(self, uid: int, sub: dict, label: str = "") -> None:
         keys = sub.get("keys") or {}
@@ -78,4 +85,51 @@ class Push:
         rows = self.db.query("SELECT * FROM push_subs WHERE user_id=?", (uid,))
         data = json.dumps(payload)
         results = await asyncio.gather(*(asyncio.to_thread(self._send_one, r, data) for r in rows))
-        return sum(results)
+        n = sum(results)
+        if self.app_active(uid):
+            self.inbox_add(uid, data)
+            n += 1
+        return n
+
+    # ---------- Android app inbox ----------
+    def app_seen(self, uid: int) -> None:
+        self.db.set_meta(f"app_seen:{uid}", self.now().isoformat(timespec="seconds"))
+
+    def app_active(self, uid: int) -> bool:
+        seen = self.db.get_meta(f"app_seen:{uid}")
+        return bool(seen) and seen >= (self.now() - APP_ACTIVE).isoformat(timespec="seconds")
+
+    def inbox_add(self, uid: int, data: str) -> None:
+        now = self.now()
+        with self.db.tx() as c:
+            c.execute("INSERT INTO app_inbox(user_id, payload, created_at) VALUES(?,?,?)",
+                      (uid, data, now.isoformat(timespec="seconds")))
+            c.execute("DELETE FROM app_inbox WHERE created_at < ?",
+                      ((now - INBOX_KEEP).isoformat(timespec="seconds"),))
+        ev = self._waiters.pop(uid, None)
+        if ev and self._loop:
+            self._loop.call_soon_threadsafe(ev.set)
+
+    def _last_id(self) -> int:
+        row = self.db.one("SELECT seq FROM sqlite_sequence WHERE name='app_inbox'")
+        return row[0] if row else 0
+
+    async def inbox_wait(self, uid: int, after: int | None, timeout: float) -> dict:
+        """Notifications newer than `after`, waiting up to `timeout` seconds for one.
+        Without `after` (a phone just connecting) returns where to start, not the backlog."""
+        if after is None:
+            return {"last": self._last_id(), "items": []}
+        self._loop = asyncio.get_running_loop()
+        ev = self._waiters.setdefault(uid, asyncio.Event())  # before the query, so no add is missed
+        rows = self.db.query("SELECT id, payload FROM app_inbox WHERE user_id=? AND id>? ORDER BY id LIMIT 20",
+                             (uid, after))
+        if not rows and timeout > 0:
+            try:
+                await asyncio.wait_for(ev.wait(), timeout)
+            except asyncio.TimeoutError:
+                pass
+            rows = self.db.query("SELECT id, payload FROM app_inbox WHERE user_id=? AND id>? ORDER BY id LIMIT 20",
+                                 (uid, after))
+        items = [{"id": r["id"], "payload": json.loads(r["payload"])} for r in rows]
+        # min(): a cursor from before a database reset starts over at the current end
+        return {"last": items[-1]["id"] if items else min(after, self._last_id()), "items": items}

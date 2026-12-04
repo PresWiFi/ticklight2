@@ -2,7 +2,7 @@ package app.ticklight.phone
 
 import android.content.Context
 
-/** Server address, device token and push state. */
+/** Server address, device token and notification state. */
 class Store(context: Context) {
     private val p = context.applicationContext.getSharedPreferences("ticklight", Context.MODE_PRIVATE)
 
@@ -18,30 +18,24 @@ class Store(context: Context) {
         get() = p.getInt("uid", 0)
         set(v) = p.edit().putInt("uid", v).apply()
 
-    /** UnifiedPush endpoint we last sent to the server, plus its keys. */
+    /** Push endpoint left by app versions that used ntfy (UnifiedPush); removed from the server once. */
     var endpoint: String
         get() = p.getString("endpoint", "") ?: ""
         set(v) = p.edit().putString("endpoint", v).apply()
-    var p256dh: String
-        get() = p.getString("p256dh", "") ?: ""
-        set(v) = p.edit().putString("p256dh", v).apply()
-    var auth: String
-        get() = p.getString("auth", "") ?: ""
-        set(v) = p.edit().putString("auth", v).apply()
 
-    /** off | pending | on | no-distributor | failed */
+    /** on | off | failed. Older versions also stored pending / no-distributor; those count as off. */
     var push: String
-        get() = p.getString("push", "off") ?: "off"
+        get() = (p.getString("push", "off") ?: "off").let { if (it == "on" || it == "failed") it else "off" }
         set(v) = p.edit().putString("push", v).apply()
+
+    /** Last notification id this phone has seen; -1 = ask the server where to start. */
+    var inboxAfter: Long
+        get() = p.getLong("inbox_after", -1)
+        set(v) = p.edit().putLong("inbox_after", v).apply()
 
     var pushError: String
         get() = p.getString("push_error", "") ?: ""
         set(v) = p.edit().putString("push_error", v).apply()
-
-    /** Set when the push address only works on the home network (e.g. ntfy pointed at a LAN server). */
-    var pushWarn: String
-        get() = p.getString("push_warn", "") ?: ""
-        set(v) = p.edit().putString("push_warn", v).apply()
 
     val configured get() = url.startsWith("http")
 }

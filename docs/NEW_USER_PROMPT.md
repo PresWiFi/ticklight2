@@ -35,6 +35,7 @@ Ask, then fill in .env (or /etc/ticklight/ticklight.env in the LXC):
   Set AI_ORDER from what they have.
 - Voice: a speech-to-text server (WHISPER_URL), or browser speech only.
 - Telegram bot (TELEGRAM_BOT_TOKEN, their id in TELEGRAM_ALLOWED_USERS)? Alexa (see alexa/)?
+  "Hey Google" capture via Google Tasks (GOOGLE_CLIENT_ID/SECRET, README → Hey Google)?
 - How long until missed tasks move to Someday (STALE_OVERDUE_DAYS, STALE_UNDATED_DAYS). Shorter if
   an overdue pile makes them avoid the app.
 - Typical energy by time of day -> ENERGY_SCHEDULE (e.g. 07:1,10:3,14:2,19:1).
@@ -64,7 +65,7 @@ PATCH /api/prefs using a device token for that user.
 - Proxmox: `bash proxmox/ticklight-lxc.sh` on the host (answers the prompts from step 1–2).
 - Docker: `cp .env.example .env`, edit, `docker compose up -d`.
 - OIDC: create the Authentik provider/application with redirect URI <BASE_URL>/auth/callback.
-- Phone: Android app from android/README.md (needs ntfy for notifications), or the PWA from Chrome.
+- Phone: Android app from android/README.md (notifications built in; allow background use), or the PWA from Chrome.
   If they log in with passkeys in the Android app, serve android/assetlinks.json on the login host.
 - Watch: pair from ⚙ → Devices. Desk monitor: ⚙ → Device tokens -> <BASE_URL>/?display&token=<token>.
 

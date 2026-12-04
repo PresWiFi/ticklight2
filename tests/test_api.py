@@ -315,3 +315,30 @@ def test_people_api_and_join_no_login(tmp_path, monkeypatch):
         assert c.post("/api/people/999/send", json={"text": "x"}).status_code == 404
         assert c.get("/join?code=nope").status_code == 404
         assert c.post("/api/telegram/link-code").json()["code"]
+
+
+def test_app_inbox_long_poll(tmp_path, monkeypatch):
+    import asyncio
+    c, main = make_client(tmp_path, monkeypatch)
+    monkeypatch.setattr("app.push.webpush", lambda *a, **kw: None)
+    with c:
+        # Not polling yet: nothing is queued
+        assert c.post("/api/push/test").json() == {"sent": 0}
+        start = c.get("/api/app/inbox").json()
+        assert start["items"] == [] and c.get("/api/me").json()["push_devices"] == 1
+        assert c.post("/api/push/test").json() == {"sent": 1}
+        r = c.get(f"/api/app/inbox?after={start['last']}").json()
+        assert [i["payload"]["title"] for i in r["items"]] == ["👋 Ticklight"]
+        assert c.get(f"/api/app/inbox?after={r['last']}").json() == {"last": r["last"], "items": []}
+        # A stale cursor (server data reset) starts over at the end
+        assert c.get("/api/app/inbox?after=999").json()["last"] == r["last"]
+
+    # A waiting poll wakes as soon as a notification is added
+    async def scenario():
+        p = main.push
+        waiter = asyncio.create_task(p.inbox_wait(1, r["last"], 5))
+        await asyncio.sleep(0.05)
+        p.inbox_add(1, '{"title": "now"}')
+        got = await asyncio.wait_for(waiter, 1)
+        assert [i["payload"]["title"] for i in got["items"]] == ["now"]
+    asyncio.run(scenario())

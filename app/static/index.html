@@ -313,6 +313,14 @@
     </section>
 
     <section data-pane="devices" hidden>
+      <h3>🗣️ Hey Google (Google Tasks)</h3>
+      <p class="muted small">Say “Hey Google, add a task: call the dentist tomorrow”. Ticklight picks up what's in
+        the chosen Google Tasks list every minute, sorts it like a brain dump, and removes it from Google Tasks.</p>
+      <div class="set-row"><span id="g-status" class="muted small"></span><span class="spacer"></span>
+        <button type="button" id="g-connect">Connect Google</button>
+        <button type="button" id="g-sync" hidden>Check now</button>
+        <button type="button" id="g-off" hidden>Disconnect</button></div>
+      <div class="set-row" id="g-list-row" hidden><label>Take tasks from <select id="g-list"></select></label></div>
       <h3>Pair your watch</h3>
       <div class="row"><input id="pair-code" inputmode="numeric" maxlength="7" placeholder="6-digit code from the watch"><button type="button" id="pair-go">Pair</button></div>
       <h3>Device tokens</h3>

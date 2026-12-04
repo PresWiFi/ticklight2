@@ -60,6 +60,33 @@ CREATE TABLE IF NOT EXISTS wishes (
 );
 CREATE INDEX IF NOT EXISTS idx_wishes_user ON wishes(user_id, status);
 
+-- Notifications for the Android app, which long-polls /api/app/inbox (no push service needed)
+CREATE TABLE IF NOT EXISTS app_inbox (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,  -- ids never reused, so a phone's cursor stays valid
+    user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    payload     TEXT NOT NULL,
+    created_at  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_app_inbox_user ON app_inbox(user_id, id);
+
+-- Google Tasks bridge (see gtasks.py)
+CREATE TABLE IF NOT EXISTS google_links (
+    user_id        INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    refresh_token  TEXT NOT NULL,
+    list_id        TEXT NOT NULL DEFAULT '@default',
+    list_title     TEXT NOT NULL DEFAULT '',
+    connected_at   TEXT NOT NULL,
+    last_sync      TEXT,
+    last_error     TEXT NOT NULL DEFAULT '',
+    imported       INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS google_seen (     -- imported already, in case deleting it from Google failed
+    user_id   INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    gtask_id  TEXT NOT NULL,
+    at        TEXT NOT NULL,
+    PRIMARY KEY (user_id, gtask_id)
+);
+
 CREATE TABLE IF NOT EXISTS tasks (
     id             INTEGER PRIMARY KEY,
     user_id        INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,

@@ -10,8 +10,7 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
+import android.provider.Settings
 import android.text.InputType
 import android.view.Gravity
 import android.view.inputmethod.EditorInfo
@@ -30,7 +29,6 @@ import android.widget.TextView
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
 import org.json.JSONObject
-import org.unifiedpush.android.connector.UnifiedPush
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -41,18 +39,18 @@ class MainActivity : Activity() {
         const val EXTRA_PATH = "path"
         private const val REQ_MIC = 1
         private const val REQ_NOTIFY = 2
-        private const val NTFY = "io.heckel.ntfy"
         var live: MainActivity? = null
     }
 
     private val store by lazy { Store(this) }
     private var web: WebView? = null
     private var pendingMic: PermissionRequest? = null
-    private var pendingVapid: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Notifier.channels(this)
+        dropOldPush()
+        NotifyService.start(this)
         if (store.configured) openWeb(pathFor(intent)) else showSetup()
     }
 
@@ -210,82 +208,55 @@ class MainActivity : Activity() {
                 pendingMic?.let { if (ok) it.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE)) else it.deny() }
                 pendingMic = null
             }
-            REQ_NOTIFY -> {
-                val vapid = pendingVapid
-                pendingVapid = null
-                if (ok && vapid != null) registerPush(vapid) else {
-                    store.push = "failed"
-                    store.pushError = "notifications are blocked for Ticklight in Android settings"
-                    pushChanged()
-                }
+            REQ_NOTIFY -> if (ok) turnOn() else {
+                store.push = "failed"
+                store.pushError = "notifications are blocked for Ticklight in Android settings"
+                pushChanged()
             }
         }
     }
 
-    // ---------- push ----------
-    private fun enablePush(vapid: String) {
+    // ---------- notifications ----------
+    private fun enablePush() {
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-            pendingVapid = vapid
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIFY)
             return
         }
-        registerPush(vapid)
+        turnOn()
     }
 
-    private fun registerPush(vapid: String) {
-        store.push = "pending"
+    private fun turnOn() {
+        store.push = "on"
         store.pushError = ""
-        pushChanged()
-        UnifiedPush.tryUseCurrentOrDefaultDistributor(this) { ok ->
-            val distributors = UnifiedPush.getDistributors(this)
-            when {
-                ok -> UnifiedPush.register(this, messageForDistributor = "Ticklight", vapid = vapid)
-                distributors.isNotEmpty() -> {
-                    UnifiedPush.saveDistributor(this, distributors.first())
-                    UnifiedPush.register(this, messageForDistributor = "Ticklight", vapid = vapid)
-                }
-                // ntfy is installed but didn't show up as a push app: ask it directly anyway
-                ntfyVersion() != null -> {
-                    UnifiedPush.saveDistributor(this, NTFY)
-                    UnifiedPush.register(this, messageForDistributor = "Ticklight", vapid = vapid)
-                }
-                else -> store.push = "no-distributor"
-            }
-            pushChanged()
-            if (store.push == "pending") {
-                // The push app answers within seconds; don't sit on "Connecting…" forever
-                Handler(Looper.getMainLooper()).postDelayed({
-                    if (store.push == "pending") {
-                        store.push = "failed"
-                        store.pushError = "${distributorName()} didn't answer. Open it, make sure it's allowed to " +
-                            "run in the background, then tap Enable again"
-                        pushChanged()
-                    }
-                }, 30_000)
+        store.inboxAfter = -1  // start from now, not from a backlog
+        NotifyService.start(this)
+        // Without this, Android's battery saver pauses the connection while the phone sleeps
+        if (!NotifyService.batteryOk(this)) {
+            runCatching {
+                @SuppressLint("BatteryLife")
+                val i = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))
+                startActivity(i)
             }
         }
-    }
-
-    private fun ntfyVersion(): String? = runCatching {
-        packageManager.getPackageInfo(NTFY, 0).versionName ?: "?"
-    }.getOrNull()
-
-    private fun distributorName(): String {
-        val pkg = runCatching { UnifiedPush.getSavedDistributor(this) }.getOrNull() ?: return "The push app"
-        return if (pkg == NTFY) "ntfy" else pkg.substringAfterLast('.')
+        pushChanged()
     }
 
     private fun disablePush() {
-        val old = store.endpoint
-        runCatching { UnifiedPush.unregister(this) }
-        store.endpoint = ""
         store.push = "off"
-        if (old.isNotEmpty()) {
-            val api = Api(this)
-            Api.bg({ api.post("/api/push/unsubscribe", JSONObject().put("endpoint", old)) })
-        }
+        store.pushError = ""
+        NotifyService.stop(this)
         pushChanged()
+    }
+
+    /** Versions before build 7 used ntfy (UnifiedPush): forget that endpoint on the server. */
+    private fun dropOldPush() {
+        val old = store.endpoint
+        if (old.isEmpty() || store.token.isEmpty()) return
+        val api = Api(this)
+        Api.bg({ api.post("/api/push/unsubscribe", JSONObject().put("endpoint", old)) }) { r ->
+            r.onSuccess { store.endpoint = "" }
+        }
     }
 
     private fun resetServer() {
@@ -306,19 +277,18 @@ class MainActivity : Activity() {
             .put("uid", store.uid)
             .put("push", store.push)
             .put("pushError", store.pushError)
-            .put("pushWarn", store.pushWarn)
-            .put("distributor", runCatching { UnifiedPush.getAckDistributor(this@MainActivity) }.getOrNull() ?: "")
-            .put("distributors", runCatching { UnifiedPush.getDistributors(this@MainActivity).size }.getOrDefault(0))
-            .put("ntfy", ntfyVersion() ?: "")
+            .put("service", true)  // notifications come from the app itself (no ntfy)
+            .put("connected", NotifyService.connected)
+            .put("batteryOk", NotifyService.batteryOk(this@MainActivity))
             .toString()
 
         @JavascriptInterface
         fun setToken(token: String, uid: Int) {
             store.token = token
             store.uid = uid
-            val api = Api(this@MainActivity)
-            // Re-attach this phone's push endpoint to whoever is signed in now
-            Api.bg({ api.subscribePush() })
+            // Listen for whoever is signed in now
+            store.inboxAfter = -1
+            runOnUiThread { NotifyService.stop(this@MainActivity); NotifyService.start(this@MainActivity) }
             FocusWidget.refresh(applicationContext)
         }
 
@@ -329,7 +299,7 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
-        fun enablePush(vapid: String) = runOnUiThread { this@MainActivity.enablePush(vapid) }
+        fun enablePush(@Suppress("UNUSED_PARAMETER") vapid: String) = runOnUiThread { this@MainActivity.enablePush() }
 
         @JavascriptInterface
         fun disablePush() = runOnUiThread { this@MainActivity.disablePush() }

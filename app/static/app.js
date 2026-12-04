@@ -717,7 +717,6 @@ async function openSettings(tab = "routines") {
   $("#settings").showModal();
 }
 // ---------- Google Tasks bridge ----------
-const ago = (iso) => { const m = Math.round((Date.now() - new Date(iso)) / 60000); return m < 1 ? "just now" : m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`; };
 async function renderGoogle(g) {
   g = g || await api("/api/google");
   $("#g-connect").hidden = !g.configured || (g.connected && !g.last_error.startsWith("Google access"));

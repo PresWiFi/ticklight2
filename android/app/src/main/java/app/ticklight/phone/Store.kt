@@ -38,5 +38,10 @@ class Store(context: Context) {
         get() = p.getString("push_error", "") ?: ""
         set(v) = p.edit().putString("push_error", v).apply()
 
+    /** Set when the push address only works on the home network (e.g. ntfy pointed at a LAN server). */
+    var pushWarn: String
+        get() = p.getString("push_warn", "") ?: ""
+        set(v) = p.edit().putString("push_warn", v).apply()
+
     val configured get() = url.startsWith("http")
 }

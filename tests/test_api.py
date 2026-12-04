@@ -161,7 +161,13 @@ def test_push_subscribe_and_send(tmp_path, monkeypatch):
         assert len(me["push_key"]) == 87  # 65-byte P-256 point, base64url
         sub = {"endpoint": "https://fcm.googleapis.com/fcm/send/abc", "keys": {"p256dh": "k", "auth": "a"}}
         assert c.post("/api/push/subscribe", json={"subscription": sub, "label": "phone"}).json()["devices"] == 1
-        assert c.post("/api/push/subscribe", json={"subscription": {"endpoint": "http://x"}}).status_code == 400
+        assert c.post("/api/push/subscribe", json={"subscription": {"endpoint": "http://x"}}).json()["detail"] == \
+            "the push app gave no encryption keys"
+        assert c.post("/api/push/subscribe", json={"subscription": {"endpoint": "ntfy", "keys": sub["keys"]}}).status_code == 400
+        # A LAN ntfy (http) is accepted
+        lan = {"endpoint": "http://10.0.20.8/upAbC?up=1", "keys": {"p256dh": "k2", "auth": "a2"}}
+        assert c.post("/api/push/subscribe", json={"subscription": lan}).json()["devices"] == 2
+        c.post("/api/push/unsubscribe", json={"endpoint": lan["endpoint"]})
         assert c.post("/api/push/test").json() == {"sent": 1}
         assert sent[0][2]["vapid_claims"] == {"sub": "https://tl.example.com"}
         # keys survive a restart

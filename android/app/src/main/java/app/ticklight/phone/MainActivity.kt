@@ -306,6 +306,7 @@ class MainActivity : Activity() {
             .put("uid", store.uid)
             .put("push", store.push)
             .put("pushError", store.pushError)
+            .put("pushWarn", store.pushWarn)
             .put("distributor", runCatching { UnifiedPush.getAckDistributor(this@MainActivity) }.getOrNull() ?: "")
             .put("distributors", runCatching { UnifiedPush.getDistributors(this@MainActivity).size }.getOrDefault(0))
             .put("ntfy", ntfyVersion() ?: "")

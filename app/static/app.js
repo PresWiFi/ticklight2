@@ -753,6 +753,7 @@ async function updatePushStatus() {
     if (i.push !== "on" && "ntfy" in i)
       st.textContent += i.ntfy ? ` · ntfy ${i.ntfy} is installed` + (i.distributors ? "" : " but isn't offering push to other apps")
         : " · ntfy isn't installed (or the app can't see it)";
+    if (i.pushWarn) st.textContent += ` · ⚠️ ${i.pushWarn}`;
     $("#push-enable").hidden = false;
     $("#push-enable").textContent = i.push === "on" ? "Turn off" : "Enable notifications";
     $("#push-test").hidden = i.push !== "on";

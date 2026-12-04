@@ -15,6 +15,11 @@ class PushReceiver : PushService() {
         val keys = endpoint.pubKeySet ?: return failed("distributor gave no encryption keys")
         val old = store.endpoint
         store.endpoint = endpoint.url
+        store.pushWarn = homeOnly(endpoint.url)?.let {
+            "ntfy is using $it, which your phone can only reach at home. For notifications anywhere, " +
+                "open ntfy → Settings → Default server, set https://ntfy.sh (messages stay encrypted), then turn " +
+                "Ticklight notifications off and on"
+        } ?: ""
         store.p256dh = keys.pubKey
         store.auth = keys.auth
         val api = Api(this)
@@ -50,11 +55,20 @@ class PushReceiver : PushService() {
         val old = store.endpoint
         store.endpoint = ""
         store.push = "off"
+        store.pushWarn = ""
         if (old.isNotEmpty()) {
             val api = Api(this)
             Api.bg({ api.post("/api/push/unsubscribe", JSONObject().put("endpoint", old)) })
         }
         MainActivity.live?.pushChanged()
+    }
+
+    /** The server's host if the address is on a private network, else null. */
+    private fun homeOnly(url: String): String? {
+        val host = runCatching { java.net.URI(url).host }.getOrNull() ?: return null
+        val lan = Regex("""^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.|localhost$)""").containsMatchIn(host) ||
+            host.endsWith(".home") || host.endsWith(".lan") || host.endsWith(".local") || !host.contains('.')
+        return if (lan) host else null
     }
 
     private fun failed(why: String) {

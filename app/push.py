@@ -6,6 +6,7 @@ import asyncio
 import base64
 import json
 import logging
+from urllib.parse import urlsplit
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -35,8 +36,13 @@ class Push:
 
     def subscribe(self, uid: int, sub: dict, label: str = "") -> None:
         keys = sub.get("keys") or {}
-        if not (sub.get("endpoint", "").startswith("https://") and keys.get("p256dh") and keys.get("auth")):
-            raise ValueError("invalid push subscription")
+        endpoint = sub.get("endpoint") or ""
+        # http is allowed: UnifiedPush distributors like a self-hosted ntfy often use it on a LAN
+        if not (urlsplit(endpoint).scheme in ("http", "https") and urlsplit(endpoint).hostname):
+            log.info("rejected push subscription with endpoint %r", endpoint[:40])
+            raise ValueError("the push address isn't a web address")
+        if not (keys.get("p256dh") and keys.get("auth")):
+            raise ValueError("the push app gave no encryption keys")
         with self.db.tx() as c:
             c.execute("INSERT INTO push_subs(user_id, endpoint, p256dh, auth, label, created_at)"
                       " VALUES(?,?,?,?,?,?) ON CONFLICT(endpoint) DO UPDATE SET user_id=excluded.user_id,"
